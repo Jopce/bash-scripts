@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+PATH=.
+
+show_all=0
+dir_only=0
+follow_links=0
+full_path=0
+max_depth=0
+rerun=0
+pattern=""
+ignore_pattern=""
+
+usage() {
+    echo "Usage: $0 [options] <directory>"
+    echo "Options:"
+    echo "  -a            List all files (including hidden ones)."
+    echo "  -d            List directories only."
+    echo "  -l            Follow symbolic links like directories."
+    echo "  -f            Print the full path for each file."
+    echo "  -L level      Descend only 'level' directories deep."
+    echo "  -R            Rerun the tree when the max dir level is reached."
+    echo "  -P pattern    List only files that match the given pattern."
+    echo "  -I pattern    Do not list files that match the given pattern."
+    echo "  -h            Display this help message."
+    exit 1
+}
+
+while getopts "adlfL:RP:I:h" opt; do
+    case "$opt" in
+        a) show_all=1 ;;
+        d) dir_only=1 ;;
+        l) follow_links=1 ;;
+        f) full_path=1 ;;
+        L)  if ! [[ "$OPTARG" =~ ^[0-9]+$ ]]; then
+                echo "Error: -L requires a non-negative integer argument."
+                usage
+            fi
+            max_depth=$OPTARG
+            ;;
+        R) rerun=1 ;;
+        P) pattern=$OPTARG ;;
+        I) ignore_pattern=$OPTARG ;;
+        h) usage ;;
+        *) usage ;;
+    esac
+done
+
+shift $((OPTIND - 1))
+
+if [ "$#" -lt 1 ]; then
+    echo "Error: <directory> parameter is missing."
+    usage
+fi
+
+start_dir="$1"
+
+if [ ! -d "$start_dir" ]; then
+    echo "Error: '$start_dir' is not a valid directory."
+    usage
+fi
+
+tree() {
+	echo "."
+    local current_dir="$1"
+    local level="$2"
+    local indent=""
+
+    for ((i = 0; i < level; i++)); do
+        indent="${indent}\t"
+    done
+
+    if [ "$show_all" -eq 1 ]; then
+        files=("$current_dir"/* "$current_dir"/.*)
+    else
+        files=("$current_dir"/*)
+    fi
+
+    for file in "${files[@]}"; do
+		if [ ! -e "$file" ]; then
+            continue
+        fi
+
+        local file_basename="${file##*/}"
+
+        if [ ! -d "$file" ] && [ -n "$pattern" ]; then
+            case "$file_basename" in
+                $pattern) ;;
+                *) continue ;;
+            esac
+        fi
+
+        if [ ! -d "$file" ] && [ -n "$ignore_pattern" ]; then
+            case "$file_basename" in
+                $ignore_pattern) continue ;;
+                *) ;;
+            esac
+        fi
+
+        if [ "$dir_only" -eq 1 ] && [ ! -d "$file" ]; then
+            continue
+        fi
+
+        if [ "$full_path" -eq 1 ]; then
+            echo "${indent}${file}"
+        else
+            echo -e "${indent}${file_basename}"
+        fi
+
+        if [ -d "$file" ]; then
+            if [ "$follow_links" -eq 0 ] && [ -L "$file" ]; then
+                continue
+            fi
+
+            if [ "$max_depth" -gt 0 ] && [ "$level" -ge "$max_depth" ]; then
+
+                if [ "$rerun" -eq 1 ]; then
+                    echo "--- rerunning from $file ---"
+                    tree "$file" 0
+                    echo "--- returning ---"
+                fi
+
+                continue
+            fi
+
+            tree "$file" $((level + 1))
+        fi
+    done
+}
+
+tree "$start_dir" 0

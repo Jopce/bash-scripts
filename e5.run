@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+PATH=.
+
+usage() {
+    echo "Usage: $0 <N> <log_file>"
+    exit 1
+}
+
+if [ $# -ne 2 ]; then
+    usage
+fi
+
+N="$1"
+if ! [[ "$N" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Error: First argument must be a positive numeric value."
+    usage
+fi
+
+log_file="$2"
+if [ ! -r "$log_file" ]; then
+    echo "Error: Log file is not readable: $log_file"
+    usage
+fi
+
+echo "Monitoring last $N lines of $log_file"
+
+print_window() {
+    echo "Last $N lines:"
+    for line in "${window[@]}"; do
+        echo "$line"
+    done
+
+    echo "Statistics:"
+    local max_cols=0
+    for line in "${window[@]}"; do
+        read -a fields <<< "$line"
+        if [ ${#fields[@]} -gt $max_cols ]; then
+            max_cols=${#fields[@]}
+        fi
+    done
+
+    for (( col=0; col<max_cols; col++ )); do
+        declare -A freq=()
+        for line in "${window[@]}"; do
+            read -a fields <<< "$line"
+            if [ $col -lt ${#fields[@]} ]; then
+                value="${fields[col]}"
+                (( freq["$value"]++ ))
+            fi
+        done
+
+        echo "Column $(( col + 1 )) frequencies:"
+        for key in "${!freq[@]}"; do
+            echo "  $key: ${freq[$key]}"
+        done
+    done
+    echo "------------------------------"
+}
+
+window=()
+
+exec 3< "$log_file"
+
+while IFS= read -r line <&3; do
+    window+=( "$line" )
+    if [ ${#window[@]} -gt $N ]; then
+        window=( "${window[@]:1}" )
+    fi
+done
+
+print_window
+
+while true; do
+    if IFS= read -r line <&3; then
+        window+=( "$line" )
+        if (( ${#window[@]} > N )); then
+            window=( "${window[@]:1}" )
+        fi
+        print_window
+    fi
+done

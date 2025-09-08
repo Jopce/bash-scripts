@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+PATH=.
+
+usage() {
+    echo "Usage: $0 <csv_file>"
+    exit 1
+}
+
+if [ "$#" -ne 1 ]; then
+    usage
+fi
+
+csv_file="$1"
+if [ ! -r "$csv_file" ]; then
+    echo "Error: File '$csv_file' not found or not readable."
+    exit 1
+fi
+
+parse_csv_line() {
+    local line="$1"
+    local field=""
+    local inquote=0
+    fields=()
+    local len=${#line}
+
+    for (( i=0; i<len; i++ )); do
+        char=${line:$i:1}
+
+		if [[ "$char" == '"' ]]; then
+            ((inquote = 1 - inquote))
+            continue
+        fi
+
+        if [[ "$char" == " " && $inquote -eq 0 ]]; then
+            fields+=("$field")
+            field=""
+        else
+            field+="$char"
+        fi
+    done
+
+    fields+=("$field")
+
+    if [ $inquote -ne 0 ]; then
+        echo "Warning: Uneven quotes in line: $line"
+        return 1
+    fi
+}
+
+declare -A freq
+
+record_count=0
+first_line=1
+while IFS= read -r line; do
+    [ -z "$line" ] && continue
+
+    if [ $first_line -eq 1 ]; then
+        if ! parse_csv_line "$line"; then
+            echo "Error: Header line has unbalanced quotes. Exiting."
+            exit 1
+        fi
+
+        num_columns=${#fields[@]}
+        echo "Columns: $num_columns"
+        first_line=0
+    else
+        if ! parse_csv_line "$line"; then
+            continue
+        fi
+
+        if [ ${#fields[@]} -ne $num_columns ]; then
+            echo "Warning: Line with unexpected number of columns: $line"
+            continue
+        fi
+
+        ((record_count++))
+        for (( i=0; i<num_columns; i++ )); do
+            value="${fields[i]}"
+            key="${i}_${value}"
+
+			if [ -z "${freq["$key"]}" ]; then
+			    freq["$key"]=1
+			else
+			    freq["$key"]=$(( freq["$key"] + 1 ))
+			fi
+        done
+    fi
+done < "$csv_file"
+
+echo "Records: $record_count"
+
+for (( i=0; i<num_columns; i++ )); do
+    echo "Column $i frequencies:"
+    pattern="${i}_*"
+
+	echo "${!freq[@]}"
+
+    for key in "${!freq[@]}"; do
+        if [[ "$key" == $pattern ]]; then
+            value="${key#*_}"
+            echo "    $value: ${freq[$key]}"
+        fi
+    done
+done
+
+echo "Column type guesses:"
+for (( i=0; i<num_columns; i++ )); do
+    is_numeric=1
+    is_logical=1
+    max_length=0
+    for key in "${!freq[@]}"; do
+        if [[ "$key" == ${i}_* ]]; then
+            value="${key#*_}"
+            if ! [[ "$value" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
+                is_numeric=0
+            fi
+
+            lower_value="${value,,}"
+            if [[ "$lower_value" != "true" && "$lower_value" != "false" ]]; then
+                is_logical=0
+            fi
+
+            len=${#value}
+            if (( len > max_length )); then
+                max_length=$len
+            fi
+        fi
+    done
+    if [ $is_numeric -eq 1 ]; then
+        type="numeric"
+    elif [ $is_logical -eq 1 ]; then
+        type="logical"
+    else
+        type="string (max length: $max_length)"
+    fi
+    echo "Column $i: $type"
+done
